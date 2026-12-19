@@ -131,8 +131,8 @@ void eventCallback(ConstFSEventStreamRef streamRef,
   NSURL *url = [NSURL fileURLWithPath: path];
   NSArray<NSString *> *pathComponents = url.pathComponents;
 
-  int i = 0;
-  while (i < rootPathComponents.count) {
+  NSUInteger i = 0, max_i = MIN(pathComponents.count, rootPathComponents.count);
+  while (i < max_i) {
     if (![pathComponents[i] isEqualToString: rootPathComponents[i]]) {
       os_log(logger, "Warning: Failed to match path %@ with root path", path);
       break;
