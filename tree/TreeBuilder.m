@@ -37,7 +37,7 @@ NSString  *FastBehavior = @"fast";
  */
 #define  NUM_SCAN_PROGRESS_ESTIMATE_LEVELS MIN(6, NUM_PROGRESS_ESTIMATE_LEVELS)
 
-static const int AUTORELEASE_PERIOD = 1024;
+static const int AUTORELEASE_PERIOD = 1024 * 8;
 
 /* Helper class that is used to temporarily store additional info for directories that are being
  * scanned. It stores the info that is not maintained by the DirectoryItem class yet is needed
@@ -330,7 +330,7 @@ CFAbsoluteTime convertTimespec(struct timespec ts) {
 - (BOOL) scanTreeForDirectory:(DirectoryItem *)dirItem atPath:(NSString *)path {
   os_log_debug(logger, "scanTreeForDirectory %@", path);
 
-  NSAutoreleasePool  *autoreleasePool = nil;
+  NSAutoreleasePool  *autoreleasePool = [[NSAutoreleasePool alloc] init];
   int  i = 0;
   dirStackTopIndex = -1;
 
@@ -792,7 +792,8 @@ CFAbsoluteTime convertTimespec(struct timespec ts) {
         totalPhysicalSize += physicalFileSize;
 
         if (fileSize > physicalFileSize) {
-          os_log_info(logger, "Warning: logical file size larger than physical file size for %s (%llu > %llu)",
+          os_log_info(logger,
+                      "Warning: logical size larger than physical size for %s (%llu > %llu)",
                       entp->fts_path, fileSize, physicalFileSize);
           numOverestimatedFiles++;
         }
