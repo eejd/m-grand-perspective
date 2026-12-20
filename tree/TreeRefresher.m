@@ -227,7 +227,7 @@
     }
   }];
 
-  // Find hard-linked items in the old directory
+  // Find hard-linked items in the new directory
   [newDir visitFileItemDescendants: ^(FileItem *file) {
     if (file.isHardLinked) {
       [newSet addObject: file.label];
@@ -254,7 +254,7 @@
     }
   }];
 
-  // Find hard-linked items in the old directory
+  // Find hard-linked items in the new directory
   [CompoundItem visitFileItemChildrenMaybeNil: newDir.childItems
                                      callback: ^(FileItem *file) {
     if (file.isHardLinked) {
