@@ -90,7 +90,7 @@ static const int AUTORELEASE_PERIOD = 1024;
                           context:(TreeContext *)treeContext;
 
 - (void) addToStack:(DirectoryItem *)dirItem entp:(FTSENT *)entp;
-- (BOOL) unwindStackToParent:(FTSENT *)entp;
+- (ScanStackFrame *)unwindStackToParent:(FTSENT *)entp;
 
 - (FileItem *)finalizeStackFrame:(ScanStackFrame *)stackFrame;
 
@@ -356,10 +356,8 @@ CFAbsoluteTime convertTimespec(struct timespec ts) {
           continue;
       }
 
-      BOOL  popped = [self unwindStackToParent: entp->fts_parent];
-      NSAssert1(popped, @"Failed to unwind to %s", entp->fts_parent->fts_path);
-
-      ScanStackFrame  *parent = dirStack[dirStackTopIndex];
+      ScanStackFrame  *parent = [self unwindStackToParent: entp->fts_parent];
+      NSAssert1(parent != nil, @"Failed to unwind to %s", entp->fts_parent->fts_path);
 
       if (![self visitItem: entp parent: parent recurse: YES]) {
         fts_set(ftsp, entp, FTS_SKIP);
@@ -648,26 +646,32 @@ CFAbsoluteTime convertTimespec(struct timespec ts) {
   }
 }
 
-- (BOOL) unwindStackToParent:(FTSENT *)entp {
-  FileItem  *finalizedSubdir = nil;
-  while (dirStackTopIndex >= 0) {
-    ScanStackFrame  *topDir = dirStack[dirStackTopIndex];
+- (ScanStackFrame *)unwindStackToParent:(FTSENT *)entp {
+  NSAssert(dirStackTopIndex >= 0, @"Stack fully unwound already");
+  ScanStackFrame  *topDir = dirStack[dirStackTopIndex];
 
-    if (finalizedSubdir != nil) {
-      [topDir->collector addSubdir: finalizedSubdir];
-      finalizedSubdir = nil;
-    }
+  while (topDir->entp != entp) {
+    // Finalize the current level
+    FileItem  *finalizedSubdir = [self finalizeStackFrame: topDir];
 
-    if (topDir->entp == entp) {
-      return YES;
-    }
-
-    finalizedSubdir = [self finalizeStackFrame: topDir];
+    // Go up a level in the stack
     [topDir resetFrame];
     dirStackTopIndex--;
+    if (dirStackTopIndex < 0) {
+      // Did not find the target. This should only happen when the stack is fully unwound at the
+      // end of the scan. In this case, nothing needs doing with the finalized sub-directory. This
+      // is the parent provided by the caller that started the scan.
+      return nil;
+    }
+    topDir = dirStack[dirStackTopIndex];
+
+    if (finalizedSubdir != nil) {
+      // The subdir is not filtered out by tree guide, so add it to its parent.
+      [topDir->collector addSubdir: finalizedSubdir];
+    }
   }
 
-  return NO;
+  return topDir;
 }
 
 - (FileItem *)finalizeStackFrame:(ScanStackFrame *)topDir {
