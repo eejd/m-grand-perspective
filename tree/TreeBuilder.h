@@ -58,10 +58,10 @@ typedef NS_ENUM(NSInteger, FileSizeEnum) {
   ScanProgressTracker  *progressTracker;
   
   NSMutableArray<ScanStackFrame *>  *dirStack;
-  // The index of the top element on the stack. It is not necessarly the last object in the array,
+  // The index of first empty stack position. It is not necessarily the last object in the array,
   // as items on the stack are never popped but kept for re-use.
-  int  dirStackTopIndex;
-  
+  NSUInteger  dirStackTopIndex;
+
   BOOL  ignoreHardLinksForDirectories;
   BOOL  fastPackageCheckEnabled;
 

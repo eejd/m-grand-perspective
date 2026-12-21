@@ -205,7 +205,7 @@ CFAbsoluteTime convertTimespec(struct timespec ts) {
       [[ScanProgressTracker alloc] initWithMaxLevel: NUM_SCAN_PROGRESS_ESTIMATE_LEVELS];
     
     dirStack = [[NSMutableArray alloc] initWithCapacity: 16];
-    dirStackTopIndex = -1;
+    dirStackTopIndex = 0;
 
     [self setFileSizeMeasure: LogicalFileSizeName];
     
@@ -339,7 +339,7 @@ CFAbsoluteTime convertTimespec(struct timespec ts) {
   NSAutoreleasePool  *autoreleasePool = [[NSAutoreleasePool alloc] init];
   int  i = 0;
 
-  NSAssert(dirStackTopIndex == -1, @"Stack not fully unwound at start");
+  NSAssert(dirStackTopIndex == 0, @"Stack not fully unwound at start");
   [self addToStack: dirItem entp: entp];
 
   @try {
@@ -377,7 +377,7 @@ CFAbsoluteTime convertTimespec(struct timespec ts) {
   }
   @finally {
     [self unwindStackToParent: nil];
-    NSAssert(dirStackTopIndex == -1, @"Final stack unwind failed?");
+    NSAssert(dirStackTopIndex == 0, @"Final stack unwind failed?");
 
     [autoreleasePool release];
     [self stopScan];
@@ -639,13 +639,13 @@ CFAbsoluteTime convertTimespec(struct timespec ts) {
 //  os_log_debug(logger, "Push: %s", entp->fts_path);
 
   // Expand stack if required
-  if (dirStackTopIndex + 1 == (int)dirStack.count) {
+  if (dirStackTopIndex == dirStack.count) {
     [dirStack addObject: [[[ScanStackFrame alloc] init] autorelease]];
   }
   
   // Add the item to the stack. Overwriting the previous entry.
-  [dirStack[++dirStackTopIndex] initWithParent: dirItem entp: entp];
-  
+  [dirStack[dirStackTopIndex++] initWithParent: dirItem entp: entp];
+
   [treeGuide descendIntoDirectory: dirItem];
   [progressTracker processingFolder: dirItem];
 
@@ -653,14 +653,14 @@ CFAbsoluteTime convertTimespec(struct timespec ts) {
   // This logger needs to be explicitly enabled. It is disabled by default.
   os_log_debug(trustedLogger, "Scanning %{public}s", entp->fts_path);
 
-  if (dirStackTopIndex < NUM_SCAN_PROGRESS_ESTIMATE_LEVELS) {
+  if (dirStackTopIndex <= NUM_SCAN_PROGRESS_ESTIMATE_LEVELS) {
     [progressTracker setNumSubFolders: [self determineNumSubFolders]];
   }
 }
 
 - (ScanStackFrame *)unwindStackToParent:(FTSENT *)entp {
-  NSAssert(dirStackTopIndex >= 0, @"Stack fully unwound already");
-  ScanStackFrame  *topDir = dirStack[dirStackTopIndex];
+  NSAssert(dirStackTopIndex > 0, @"Stack fully unwound already");
+  ScanStackFrame  *topDir = dirStack[dirStackTopIndex - 1];
 
   while (topDir->entp != entp) {
     // Finalize the current level
@@ -669,13 +669,13 @@ CFAbsoluteTime convertTimespec(struct timespec ts) {
     // Go up a level in the stack
     [topDir resetFrame];
     dirStackTopIndex--;
-    if (dirStackTopIndex < 0) {
+    if (dirStackTopIndex == 0) {
       // Did not find the target. This should only happen when the stack is fully unwound at the
       // end of the scan. In this case, nothing needs doing with the finalized sub-directory. This
       // is the parent provided by the caller that started the scan.
       return nil;
     }
-    topDir = dirStack[dirStackTopIndex];
+    topDir = dirStack[dirStackTopIndex - 1];
 
     if (finalizedSubdir != nil) {
       // The subdir is not filtered out by tree guide, so add it to its parent.
