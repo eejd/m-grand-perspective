@@ -92,7 +92,15 @@ static const int AUTORELEASE_PERIOD = 1024 * 8;
 - (void) addToStack:(DirectoryItem *)dirItem entp:(FTSENT *)entp;
 - (ScanStackFrame *)unwindStackToParent:(FTSENT *)entp;
 
-- (FileItem *)finalizeStackFrame:(ScanStackFrame *)stackFrame;
+/* Finalizes the size of the sub-directory and checks using the tree guide if the item should be
+ * included. If not, returns nil. Otherwise, it starts balancing its contents as a background task.
+ *
+ * Note: The returned item may be released when the stack frame is reset. To prevent this from
+ * happening, the caller should retain the item before invoking reset. (An alternative/earlier
+ * implementation used retain-autorelease instead, but this complicates analysis of retain-count
+ * associated crashes).
+ */
+- (DirectoryItem *)finalizeStackFrame:(ScanStackFrame *)stackFrame;
 
 - (BOOL) visitItem:(FTSENT *)entp
             parent:(ScanStackFrame *)parent
@@ -640,7 +648,9 @@ CFAbsoluteTime convertTimespec(struct timespec ts) {
 
   // Expand stack if required
   if (dirStackTopIndex == dirStack.count) {
-    [dirStack addObject: [[[ScanStackFrame alloc] init] autorelease]];
+    ScanStackFrame  *newFrame = [[ScanStackFrame alloc] init];
+    [dirStack addObject: newFrame];
+    [newFrame release];
   }
   
   // Add the item to the stack. Overwriting the previous entry.
@@ -664,7 +674,7 @@ CFAbsoluteTime convertTimespec(struct timespec ts) {
 
   while (topDir->entp != entp) {
     // Finalize the current level
-    FileItem  *finalizedSubdir = [self finalizeStackFrame: topDir];
+    FileItem  *finalizedSubdir = [[self finalizeStackFrame: topDir] retain];
 
     // Go up a level in the stack
     [topDir resetFrame];
@@ -680,13 +690,14 @@ CFAbsoluteTime convertTimespec(struct timespec ts) {
     if (finalizedSubdir != nil) {
       // The subdir is not filtered out by tree guide, so add it to its parent.
       [topDir->collector addSubdir: finalizedSubdir];
+      [finalizedSubdir release];
     }
   }
 
   return topDir;
 }
 
-- (FileItem *)finalizeStackFrame:(ScanStackFrame *)topDir {
+- (DirectoryItem *)finalizeStackFrame:(ScanStackFrame *)topDir {
 //  os_log_debug(logger, "Pop: %s", topDir->entp->fts_path);
 
   DirectoryItem  *dirItem = topDir->parent;
@@ -701,8 +712,7 @@ CFAbsoluteTime convertTimespec(struct timespec ts) {
 
   dispatch_async(treeBalanceDispatchQueue, ^{ [dirItem balanceTree: treeBalancer]; });
 
-  // Let it survive after scan stack frame is reset
-  return [[dirItem retain] autorelease];
+  return dirItem;
 }
 
 - (BOOL) visitItem:(FTSENT *)entp
