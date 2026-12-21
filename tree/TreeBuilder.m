@@ -205,7 +205,8 @@ CFAbsoluteTime convertTimespec(struct timespec ts) {
       [[ScanProgressTracker alloc] initWithMaxLevel: NUM_SCAN_PROGRESS_ESTIMATE_LEVELS];
     
     dirStack = [[NSMutableArray alloc] initWithCapacity: 16];
-    
+    dirStackTopIndex = -1;
+
     [self setFileSizeMeasure: LogicalFileSizeName];
     
     logger = LogManager.defaultLogManager.mainLog;
@@ -330,14 +331,18 @@ CFAbsoluteTime convertTimespec(struct timespec ts) {
 - (BOOL) scanTreeForDirectory:(DirectoryItem *)dirItem atPath:(NSString *)path {
   os_log_debug(logger, "scanTreeForDirectory %@", path);
 
+  FTSENT *entp = [self startScan: path];
+  if (entp == NULL) {
+    return NO;
+  }
+
   NSAutoreleasePool  *autoreleasePool = [[NSAutoreleasePool alloc] init];
   int  i = 0;
-  dirStackTopIndex = -1;
 
-  [self addToStack: dirItem entp: [self startScan: path]];
+  NSAssert(dirStackTopIndex == -1, @"Stack not fully unwound at start");
+  [self addToStack: dirItem entp: entp];
 
   @try {
-    FTSENT *entp;
     while (!abort && (entp = fts_read(ftsp)) != NULL) {
 
       switch (entp->fts_info) {
@@ -369,11 +374,11 @@ CFAbsoluteTime convertTimespec(struct timespec ts) {
         i = 0;
       }
     }
-
-    [self unwindStackToParent: nil];
-    NSAssert(dirStackTopIndex == -1, @"Final stack unwind failed?");
   }
   @finally {
+    [self unwindStackToParent: nil];
+    NSAssert(dirStackTopIndex == -1, @"Final stack unwind failed?");
+
     [autoreleasePool release];
     [self stopScan];
   }
@@ -386,23 +391,30 @@ CFAbsoluteTime convertTimespec(struct timespec ts) {
 
 - (DirectoryItem *)getContentsForDirectory:(DirectoryItem *)dirItem
                                     atPath:(NSString *)path {
-  ScanStackFrame  *parent = [[[ScanStackFrame alloc] init] autorelease];
-  DirectoryItem  *collector = (DirectoryItem *)[dirItem duplicateFileItem: dirItem.parentDirectory];
-
-  [parent initWithParent: dirItem collector: collector entp: [self startScan: path]];
-
-  FTSENT *entp;
-  while ((entp = fts_read(ftsp)) != NULL) {
-    if (entp->fts_info == FTS_DP) continue; // Directory being visited a second time
-
-    BOOL  isDirectory = S_ISDIR(entp->fts_statp->st_mode);
-    [self visitItem: entp parent: parent recurse: NO];
-    if (isDirectory) {
-      fts_set(ftsp, entp, FTS_SKIP);
-    }
+  FTSENT *entp = [self startScan: path];
+  if (entp == NULL) {
+    return nil;
   }
 
-  [self stopScan];
+  DirectoryItem  *collector = (DirectoryItem *)[dirItem duplicateFileItem: dirItem.parentDirectory];
+  ScanStackFrame  *parent = [[ScanStackFrame alloc] init];
+
+  [parent initWithParent: dirItem collector: collector entp: entp];
+  @try {
+    while ((entp = fts_read(ftsp)) != NULL) {
+      if (entp->fts_info == FTS_DP) continue; // Directory being visited a second time
+
+      BOOL  isDirectory = S_ISDIR(entp->fts_statp->st_mode);
+      [self visitItem: entp parent: parent recurse: NO];
+      if (isDirectory) {
+        fts_set(ftsp, entp, FTS_SKIP);
+      }
+    }
+  }
+  @finally {
+    [parent release];
+    [self stopScan];
+  }
 
   return collector;
 }
@@ -841,6 +853,8 @@ CFAbsoluteTime convertTimespec(struct timespec ts) {
 }
 
 - (FTSENT *)startScan:(NSString *)path {
+  NSAssert(ftsp == NULL, @"Scan started while previous scan was not yet closed");
+
   char*  paths[2] = {(char *)path.UTF8String, NULL};
   ftsp = fts_open(paths, FTS_PHYSICAL | FTS_XDEV, NULL);
 
